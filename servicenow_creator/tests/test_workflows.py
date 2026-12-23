@@ -18,6 +18,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 HEBREW_WF = os.path.join(WF_DIR, "servicenow_creator.yml")
 ENGLISH_WF = os.path.join(WF_DIR, "servicenow_creator_en.yml")
+EXPECTED_CRONS = ["17 * * * 0-4", "17 0-10 * * 5", "17 18-23 * * 6"]
 
 
 def _read(path):
@@ -44,24 +45,22 @@ class TestWorkflows(unittest.TestCase):
         self.assertRegex(self.hebrew_raw, r"(?m)^name:\s*ServiceNow Creator \(Hebrew\)\s*$")
         self.assertRegex(self.english_raw, r"(?m)^name:\s*ServiceNow Creator \(English\)\s*$")
 
-    def test_workflows_disable_schedule_and_keep_manual_trigger(self):
+    def test_workflows_share_off_peak_schedule_and_manual_trigger(self):
         for label, raw in (("hebrew", self.hebrew_raw), ("english", self.english_raw)):
             with self.subTest(workflow=label):
-                active_lines = [line for line in raw.splitlines() if not line.lstrip().startswith("#")]
-                active_text = "\n".join(active_lines)
-                self.assertIsNone(re.search(r"(?m)^\s*schedule:", active_text))
-                self.assertEqual(re.findall(r"-\s*cron:\s*'([^']+)'", active_text), [])
-                self.assertRegex(active_text, r"(?m)^\s*workflow_dispatch:")
-                if yaml is not None:
-                    parsed = yaml.safe_load(raw)
-                    triggers = parsed.get("on", parsed.get(True, {}))
-                    self.assertNotIn("schedule", triggers)
-                    self.assertIn("workflow_dispatch", triggers)
+                crons = re.findall(r"-\s*cron:\s*'([^']+)'", raw)
+                self.assertEqual(crons, EXPECTED_CRONS)
+                self.assertRegex(raw, r"(?m)^\s*workflow_dispatch:")
+                self.assertIn("SIMULATION_MODE:", raw)
+                self.assertIn("FORCE_RUN:", raw)
 
     def test_workflows_share_concurrency_group(self):
         for label, raw in (("hebrew", self.hebrew_raw), ("english", self.english_raw)):
             with self.subTest(workflow=label):
-                self.assertRegex(raw, r"(?m)^concurrency:\s*\n\s+group:\s*servicenow-creator\s*\n\s+cancel-in-progress:\s*false\s*$")
+                self.assertRegex(
+                    raw,
+                    r"(?m)^concurrency:\s*\n\s+group:\s*servicenow-creator\s*\n\s+cancel-in-progress:\s*false\s*$",
+                )
 
     def test_workflows_run_their_own_scripts_with_utf8_and_secrets(self):
         cases = (
@@ -73,7 +72,7 @@ class TestWorkflows(unittest.TestCase):
                 self.assertIn(cmd, raw)
                 self.assertIn('PYTHONUTF8: "1"', raw)
                 self.assertIn("PYTHONIOENCODING: utf-8", raw)
-                for secret in ("SN_INSTANCE", "SN_USERNAME", "SN_PASSWORD"):
+                for secret in ("SN_INSTANCE", "SN_INSTANCE_URL", "SN_USERNAME", "SN_PASSWORD"):
                     self.assertIn("${{ secrets.%s }}" % secret, raw)
 
     def test_no_undefined_vars_context_access(self):
@@ -82,9 +81,10 @@ class TestWorkflows(unittest.TestCase):
             with self.subTest(workflow=label):
                 self.assertIsNone(re.search(r"\bvars\.", raw))
 
-    def test_keepalive_fetches_latest_remote_tip_before_checking_age(self):
+    def test_keepalive_fetches_latest_remote_tip_and_runs_always(self):
         for label, raw in (("hebrew", self.hebrew_raw), ("english", self.english_raw)):
             with self.subTest(workflow=label):
+                self.assertIn("if: always()", raw)
                 self.assertIn("git fetch origin ${{ github.ref_name }}", raw)
                 self.assertIn("LAST_COMMIT=$(git log -1 --format=%ct FETCH_HEAD)", raw)
 

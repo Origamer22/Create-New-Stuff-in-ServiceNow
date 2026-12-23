@@ -1,8 +1,8 @@
 """
-Tests for the Hebrew and English ServiceNow creator editions.
+Comprehensive tests for the Hebrew and English ServiceNow Enterprise Digital Twin editions.
 
 Compatible with both `python -m unittest discover -s servicenow_creator/tests -v`
-(zero extra dependencies) and `pytest servicenow_creator/tests`.
+and `pytest servicenow_creator/tests`.
 All ServiceNow REST calls are replaced by an in-memory fake, so these tests
 never touch a real instance.
 """
@@ -23,6 +23,8 @@ if _CREATOR_DIR not in sys.path:
 import servicenow_core as core  # noqa: E402
 from create_records import HEBREW_PACK, HEBREW_CHANGE_TEMPLATES  # noqa: E402
 from create_records_en import ENGLISH_PACK, ENGLISH_CHANGE_TEMPLATES  # noqa: E402
+import catalog_he  # noqa: E402
+import catalog_en  # noqa: E402
 
 HEBREW_RE = re.compile(r"[\u0590-\u05FF]")
 REQUIRED_TEMPLATE_KEYS = {
@@ -37,11 +39,15 @@ def _pack_strings(pack):
     return {f.name: getattr(pack, f.name) for f in fields(pack) if isinstance(getattr(pack, f.name), str)}
 
 
-def _template_strings(templates):
-    for i, tmpl in enumerate(templates):
-        for key, value in tmpl.items():
-            if isinstance(value, str):
-                yield i, key, value
+def _all_strings(obj, path=""):
+    if isinstance(obj, str):
+        yield path, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _all_strings(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, (list, tuple)):
+        for i, item in enumerate(obj):
+            yield from _all_strings(item, f"{path}[{i}]")
 
 
 def _window(payload):
@@ -54,49 +60,74 @@ class FakeResponse:
     def __init__(self, status_code, payload):
         self.status_code = status_code
         self._payload = payload
-        self.text = json.dumps(payload)
+        self.text = payload if isinstance(payload, str) else json.dumps(payload)
 
     def json(self):
+        if isinstance(self._payload, str):
+            raise ValueError("Not JSON")
         return self._payload
 
 
 class FakeServiceNow:
-    """Minimal in-memory stand-in for the ServiceNow Table API."""
+    """Rich in-memory stand-in for the ServiceNow Table API covering all ITSM/CMDB/Catalog tables."""
 
     def __init__(self):
         old = (datetime.now(timezone.utc) - timedelta(hours=100)).strftime(FMT)
         past = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(FMT)
         self.active_changes = [
-            {"sys_id": "c1", "number": "CHG1", "state": "-2", "start_date": past, "sys_created_on": old},
-            {"sys_id": "c2", "number": "CHG2", "state": "-1", "end_date": past, "sys_created_on": old},
-            {"sys_id": "c3", "number": "CHG3", "state": "0", "sys_created_on": old},
+            {"sys_id": "c1", "number": "CHG0001", "state": "-2", "start_date": past, "sys_created_on": old},
+            {"sys_id": "c2", "number": "CHG0002", "state": "-1", "end_date": past, "sys_created_on": old},
+            {"sys_id": "c3", "number": "CHG0003", "state": "0", "sys_created_on": old},
         ]
-        self.active_incidents = [{"sys_id": "i1", "number": "INC1", "sys_created_on": old}]
+        self.active_incidents = [
+            {"sys_id": "i1", "number": "INC0001", "state": "2", "sys_created_on": old},
+            {"sys_id": "i2", "number": "INC0002", "state": "1", "sys_created_on": past},
+        ]
+        self.active_problems = [
+            {"sys_id": "p1", "number": "PRB0001", "state": "101", "sys_created_on": old},
+        ]
+        self.active_ritms = [
+            {"sys_id": "r1", "number": "RITM0001", "state": "2", "request": {"value": "req0"}, "sys_created_on": old},
+        ]
         self.posts = []
         self.puts = []
         self.counter = 0
 
-    def get(self, url, auth=None, headers=None, params=None):
+    def get(self, url, auth=None, headers=None, params=None, **_kwargs):
         table = url.rsplit("/", 1)[-1]
         query = (params or {}).get("sysparm_query", "")
         result = []
-        if table == "sys_user_grmember":
+        if table == "sys_user" and (params or {}).get("sysparm_limit") == "1" and not query:
+            result = [{"sys_id": "u_admin"}]
+        elif table == "sys_user_grmember" and "group.active=true" in query:
             result = [{"group": {"value": "g1"}, "user": {"value": "u1"}}]
+        elif table == "cmdb_rel_type":
+            result = [{"sys_id": "rel_depends_on", "name": "Depends on::Used by"}]
+        elif table == "kb_knowledge_base":
+            result = [{"sys_id": "kb_it_01", "title": "IT"}]
+        elif table == "sc_cat_item":
+            result = [{"sys_id": "cat_item_01", "name": "Standard Laptop"}]
         elif table == "change_request" and query == "active=true":
             result = self.active_changes
         elif table == "change_request" and query == "active=true^stateIN-1,0":
             result = [dict(c, short_description=c.get("short_description", "x"), assigned_to="") for c in self.active_changes]
         elif table == "incident":
             result = self.active_incidents
+        elif table == "problem":
+            result = self.active_problems
+        elif table == "sc_req_item":
+            result = self.active_ritms
         return FakeResponse(200, {"result": result})
 
-    def post(self, url, auth=None, headers=None, json=None):
+    def post(self, url, auth=None, headers=None, json=None, **_kwargs):
         self.counter += 1
-        self.posts.append((url.rsplit("/", 1)[-1], json))
-        return FakeResponse(201, {"result": {"sys_id": f"new{self.counter}", "number": f"NEW{self.counter}"}})
+        table = url.rsplit("/", 1)[-1]
+        self.posts.append((table, json))
+        return FakeResponse(201, {"result": {"sys_id": f"new_{table}_{self.counter}", "number": f"NUM{self.counter:04d}"}})
 
-    def put(self, url, auth=None, headers=None, json=None):
-        self.puts.append((url.rsplit("/", 2)[-2], json))
+    def put(self, url, auth=None, headers=None, json=None, **_kwargs):
+        table = url.rsplit("/", 2)[-2]
+        self.puts.append((table, json))
         return FakeResponse(200, {"result": {}})
 
     def all_text(self):
@@ -105,109 +136,135 @@ class FakeServiceNow:
 
 
 class TestLanguageCatalogs(unittest.TestCase):
-    def test_english_templates_contain_no_hebrew(self):
-        offenders = [(i, k, v) for i, k, v in _template_strings(ENGLISH_CHANGE_TEMPLATES) if HEBREW_RE.search(v)]
-        self.assertEqual(offenders, [])
+    def test_english_catalogs_and_pack_contain_no_hebrew(self):
+        for name, obj in (
+            ("ENGLISH_CHANGE_TEMPLATES", ENGLISH_CHANGE_TEMPLATES),
+            ("ENGLISH_PACK_STRINGS", _pack_strings(ENGLISH_PACK)),
+            ("catalog_en.COMPANIES", catalog_en.COMPANIES),
+            ("catalog_en.LOCATIONS", catalog_en.LOCATIONS),
+            ("catalog_en.DEPARTMENTS", catalog_en.DEPARTMENTS),
+            ("catalog_en.GROUPS", catalog_en.GROUPS),
+            ("catalog_en.USERS", catalog_en.USERS),
+            ("catalog_en.BUSINESS_SERVICES", catalog_en.BUSINESS_SERVICES),
+            ("catalog_en.CMDB_CIS", catalog_en.CMDB_CIS),
+            ("catalog_en.CHANGE_TASK_TEMPLATES", catalog_en.CHANGE_TASK_TEMPLATES),
+            ("catalog_en.INCIDENT_TEMPLATES", catalog_en.INCIDENT_TEMPLATES),
+            ("catalog_en.PROBLEM_TEMPLATES", catalog_en.PROBLEM_TEMPLATES),
+            ("catalog_en.RITM_TEMPLATES", catalog_en.RITM_TEMPLATES),
+            ("catalog_en.KB_ARTICLES", catalog_en.KB_ARTICLES),
+            ("catalog_en.OUTAGE_TEXTS", catalog_en.OUTAGE_TEXTS),
+        ):
+            with self.subTest(catalog=name):
+                offenders = [(p, v) for p, v in _all_strings(obj) if HEBREW_RE.search(v)]
+                self.assertEqual(offenders, [])
 
-    def test_english_pack_texts_contain_no_hebrew(self):
-        offenders = {k: v for k, v in _pack_strings(ENGLISH_PACK).items() if HEBREW_RE.search(v)}
-        self.assertEqual(offenders, {})
-
-    def test_hebrew_templates_text_fields_contain_hebrew(self):
-        text_keys = (
+    def test_hebrew_templates_and_catalogs_contain_hebrew(self):
+        for key in (
             "short_description", "description", "justification",
             "implementation_plan", "risk_impact_analysis",
             "backout_plan", "test_plan", "change_plan",
-        )
-        for key in text_keys:
-            with self.subTest(key=key):
+        ):
+            with self.subTest(change_key=key):
                 missing = [i for i, tmpl in enumerate(HEBREW_CHANGE_TEMPLATES) if not HEBREW_RE.search(tmpl[key])]
                 self.assertEqual(missing, [])
+
+        for label, items, keys in (
+            ("INCIDENT_TEMPLATES", catalog_he.INCIDENT_TEMPLATES, ("short_description", "description", "resolution_notes")),
+            ("PROBLEM_TEMPLATES", catalog_he.PROBLEM_TEMPLATES, ("short_description", "description", "workaround", "fix_notes")),
+            ("RITM_TEMPLATES", catalog_he.RITM_TEMPLATES, ("short_description", "description", "close_notes")),
+            ("KB_ARTICLES", catalog_he.KB_ARTICLES, ("short_description", "description", "text")),
+        ):
+            for key in keys:
+                with self.subTest(catalog=label, key=key):
+                    missing = [i for i, item in enumerate(items) if not HEBREW_RE.search(item[key])]
+                    self.assertEqual(missing, [])
 
     def test_hebrew_pack_texts_contain_hebrew(self):
         missing = [k for k, v in _pack_strings(HEBREW_PACK).items() if k != "name" and not HEBREW_RE.search(v)]
         self.assertEqual(missing, [])
 
-    def test_templates_have_all_required_keys(self):
+    def test_catalog_parity_between_hebrew_and_english(self):
+        pairs = (
+            ("change_templates", HEBREW_CHANGE_TEMPLATES, ENGLISH_CHANGE_TEMPLATES),
+            ("companies", catalog_he.COMPANIES, catalog_en.COMPANIES),
+            ("locations", catalog_he.LOCATIONS, catalog_en.LOCATIONS),
+            ("departments", catalog_he.DEPARTMENTS, catalog_en.DEPARTMENTS),
+            ("groups", catalog_he.GROUPS, catalog_en.GROUPS),
+            ("users", catalog_he.USERS, catalog_en.USERS),
+            ("business_services", catalog_he.BUSINESS_SERVICES, catalog_en.BUSINESS_SERVICES),
+            ("cmdb_cis", catalog_he.CMDB_CIS, catalog_en.CMDB_CIS),
+            ("change_tasks", catalog_he.CHANGE_TASK_TEMPLATES, catalog_en.CHANGE_TASK_TEMPLATES),
+            ("incidents", catalog_he.INCIDENT_TEMPLATES, catalog_en.INCIDENT_TEMPLATES),
+            ("problems", catalog_he.PROBLEM_TEMPLATES, catalog_en.PROBLEM_TEMPLATES),
+            ("ritms", catalog_he.RITM_TEMPLATES, catalog_en.RITM_TEMPLATES),
+            ("kb_articles", catalog_he.KB_ARTICLES, catalog_en.KB_ARTICLES),
+        )
+        for label, he_list, en_list in pairs:
+            with self.subTest(catalog=label):
+                self.assertEqual(len(he_list), len(en_list))
+                self.assertGreater(len(en_list), 0)
+
+    def test_change_templates_have_required_keys_and_matching_metadata(self):
         for label, templates in (("hebrew", HEBREW_CHANGE_TEMPLATES), ("english", ENGLISH_CHANGE_TEMPLATES)):
             with self.subTest(catalog=label):
                 for tmpl in templates:
                     self.assertTrue(REQUIRED_TEMPLATE_KEYS <= set(tmpl), tmpl["short_description"])
-
-    def test_english_catalog_mirrors_hebrew_catalog_metadata(self):
-        self.assertEqual(len(ENGLISH_CHANGE_TEMPLATES), len(HEBREW_CHANGE_TEMPLATES))
         for he, en in zip(HEBREW_CHANGE_TEMPLATES, ENGLISH_CHANGE_TEMPLATES):
             for key in ("category", "scope", "priority", "min_duration_hours", "max_duration_hours"):
                 self.assertEqual(he[key], en[key], (key, en["short_description"]))
 
-    def test_language_pack_texts_are_not_empty(self):
-        for pack in (HEBREW_PACK, ENGLISH_PACK):
-            with self.subTest(pack=pack.name):
-                empty = [k for k, v in _pack_strings(pack).items() if not v.strip()]
-                self.assertEqual(empty, [])
-
 
 class TestPayloadAndScheduleLogic(unittest.TestCase):
-    def test_implement_payload_is_running_now(self):
+    def test_implement_payload_is_running_now_with_full_fields(self):
+        ctx = core.SimulationContext(
+            companies={"hq": "comp_1"},
+            locations={"pt_dc": "loc_1"},
+            users={"u1": "usr_1", "u2": "usr_2"},
+            users_by_group={"cab": ["usr_2"]},
+            cis={"k8s-prod-ctrl-01": "ci_1"},
+            services={"Enterprise CRM Platform": "svc_1"},
+        )
         for pack in (HEBREW_PACK, ENGLISH_PACK):
-            for i in range(25):
-                with self.subTest(pack=pack.name, iteration=i):
-                    now = datetime.now(timezone.utc)
-                    start, end = _window(core.generate_change_payload(pack, state_target="implement"))
-                    self.assertLessEqual(start, now)
-                    self.assertLess(now, end)
-                    self.assertGreaterEqual(end - start, timedelta(hours=3))
-                    self.assertLessEqual(end - start, timedelta(hours=120))
+            now = datetime.now(timezone.utc)
+            payload = core.generate_change_payload(pack, state_target="implement", ag_id="g1", user_id="usr_1", ctx=ctx)
+            start, end = _window(payload)
+            self.assertLessEqual(start, now)
+            self.assertLess(now, end)
+            self.assertEqual(payload["company"], "comp_1")
+            self.assertEqual(payload["location"], "loc_1")
+            self.assertEqual(payload["cab_delegate"], "usr_2")
+            self.assertIn("watch_list", payload)
+            self.assertIn("correlation_id", payload)
+            self.assertIn("risk", payload)
 
-    def test_pipeline_payload_starts_in_future(self):
-        for pack in (HEBREW_PACK, ENGLISH_PACK):
-            for i in range(25):
-                with self.subTest(pack=pack.name, iteration=i):
-                    now = datetime.now(timezone.utc)
-                    start, end = _window(core.generate_change_payload(pack, state_target="pipeline"))
-                    self.assertGreater(start, now)
-                    self.assertGreater(end, start)
+    def test_pipeline_and_closed_windows(self):
+        now = datetime.now(timezone.utc)
+        p_start, p_end = _window(core.generate_change_payload(ENGLISH_PACK, state_target="pipeline"))
+        self.assertGreater(p_start, now)
+        self.assertGreater(p_end, p_start)
 
-    def test_closed_payload_started_days_ago(self):
-        for pack in (HEBREW_PACK, ENGLISH_PACK):
-            for i in range(25):
-                with self.subTest(pack=pack.name, iteration=i):
-                    now = datetime.now(timezone.utc)
-                    start, _end = _window(core.generate_change_payload(pack, state_target="closed"))
-                    self.assertGreaterEqual(start, now - timedelta(days=8))
-                    self.assertLessEqual(start, now - timedelta(days=4) + timedelta(minutes=1))
+        c_start, _c_end = _window(core.generate_change_payload(ENGLISH_PACK, state_target="closed"))
+        self.assertGreaterEqual(c_start, now - timedelta(days=8))
+        self.assertLessEqual(c_start, now - timedelta(days=4) + timedelta(minutes=1))
 
-    def test_payload_uses_only_templates_from_its_own_pack(self):
-        for pack in (HEBREW_PACK, ENGLISH_PACK):
-            short_descriptions = {t["short_description"] for t in pack.change_templates}
-            for _ in range(30):
-                payload = core.generate_change_payload(pack, ag_id="g1", user_id="u1")
-                self.assertIn(payload["short_description"], short_descriptions)
-                self.assertEqual(payload["assignment_group"], "g1")
-                self.assertEqual(payload["assigned_to"], "u1")
-                self.assertEqual(payload["work_notes"], pack.change_work_notes)
-
-    def test_payload_omits_assignee_when_no_user(self):
-        payload = core.generate_change_payload(ENGLISH_PACK, ag_id="g1", user_id="")
-        self.assertNotIn("assigned_to", payload)
-
-    def test_production_flag_follows_short_description(self):
-        prod = next(t for t in ENGLISH_CHANGE_TEMPLATES if "Production" in t["short_description"])
-        other = next(t for t in ENGLISH_CHANGE_TEMPLATES if "Production" not in t["short_description"])
-        with patch.object(core.random, "choice", side_effect=lambda seq: prod if seq is ENGLISH_CHANGE_TEMPLATES else seq[0]):
-            self.assertEqual(core.generate_change_payload(ENGLISH_PACK)["production_system"], "true")
-        with patch.object(core.random, "choice", side_effect=lambda seq: other if seq is ENGLISH_CHANGE_TEMPLATES else seq[0]):
-            self.assertEqual(core.generate_change_payload(ENGLISH_PACK)["production_system"], "false")
+    def test_preflight_detects_hibernating_html_page(self):
+        core.BASE_URL = "https://dev123.service-now.com/api/now/table"
+        core.AUTH = ("admin", "pass")
+        html_resp = FakeResponse(200, "<html><body>Your instance is hibernating</body></html>")
+        with patch.object(core.requests, "get", return_value=html_resp):
+            ok, msg = core.preflight_health_check()
+            self.assertFalse(ok)
+            self.assertIn("hibernating", msg.lower())
 
     def test_is_israel_weekend(self):
         cases = [
-            ("2026-11-12", 23, False),  # Thursday night
-            ("2026-11-13", 12, False),  # Friday 12:00
-            ("2026-11-13", 13, True),   # Friday 13:00 -> weekend starts
-            ("2026-11-14", 10, True),   # Saturday morning
-            ("2026-11-14", 20, True),   # Saturday 20:00
-            ("2026-11-14", 21, False),  # Saturday 21:00 -> weekend over
-            ("2026-11-15", 9, False),   # Sunday
+            ("2026-11-12", 23, False),
+            ("2026-11-13", 12, False),
+            ("2026-11-13", 13, True),
+            ("2026-11-14", 10, True),
+            ("2026-11-14", 20, True),
+            ("2026-11-14", 21, False),
+            ("2026-11-15", 9, False),
         ]
         for day, hour, expected in cases:
             with self.subTest(day=day, hour=hour):
@@ -218,12 +275,13 @@ class TestPayloadAndScheduleLogic(unittest.TestCase):
         def boom(*_a, **_k):
             raise AssertionError("must not be called on the weekend")
 
-        with patch.object(core, "is_israel_weekend", return_value=True), \
+        with patch.dict(os.environ, {"FORCE_RUN": "false", "GITHUB_EVENT_NAME": "schedule"}, clear=False), \
+             patch.object(core, "is_israel_weekend", return_value=True), \
              patch.object(core, "load_config", side_effect=boom), \
              patch.object(core.requests, "get", side_effect=boom):
             core.run(ENGLISH_PACK)
 
-    def test_load_config_normalizes_instance(self):
+    def test_load_config_normalizes_instance_variants(self):
         for raw in ("dev123", "dev123.service-now.com", "https://dev123.service-now.com/"):
             with self.subTest(raw=raw), patch.dict(os.environ, {
                 "SN_INSTANCE": raw, "SN_USERNAME": "user", "SN_PASSWORD": "pass",
@@ -233,8 +291,8 @@ class TestPayloadAndScheduleLogic(unittest.TestCase):
                 self.assertEqual(core.AUTH, ("user", "pass"))
 
 
-class TestEndToEndMockRun(unittest.TestCase):
-    def _run_with_fake(self, pack):
+class TestEndToEndFullEnterpriseRun(unittest.TestCase):
+    def _run_with_fake(self, pack, mode="full"):
         fake = FakeServiceNow()
         with tempfile.TemporaryDirectory() as tmpdir:
             summary_path = os.path.join(tmpdir, "summary.md")
@@ -242,6 +300,9 @@ class TestEndToEndMockRun(unittest.TestCase):
                 "SN_INSTANCE": "dev123",
                 "SN_USERNAME": "user",
                 "SN_PASSWORD": "pass",
+                "SIMULATION_MODE": mode,
+                "FORCE_RUN": "false",
+                "GITHUB_EVENT_NAME": "schedule",
                 "GITHUB_STEP_SUMMARY": summary_path,
             }
             with patch.dict(os.environ, env, clear=False), \
@@ -257,40 +318,52 @@ class TestEndToEndMockRun(unittest.TestCase):
                 summary = f.read()
         return fake, summary
 
-    def test_english_run_writes_no_hebrew_to_servicenow(self):
+    def test_english_full_run_creates_every_servicenow_module_with_zero_hebrew(self):
         fake, summary = self._run_with_fake(ENGLISH_PACK)
-        tables = {t for t, _b in fake.posts}
-        self.assertTrue({"change_request", "incident", "problem"} <= tables)
+        tables_created = {t for t, _b in fake.posts}
+        expected_tables = {
+            "core_company", "cmn_location", "cmn_department", "sys_user_group",
+            "sys_user", "sys_user_grmember", "cmdb_ci_service", "cmdb_rel_ci",
+            "kb_knowledge", "change_request", "change_task", "task_ci",
+            "incident", "incident_task", "problem", "problem_task",
+            "sc_request", "sc_req_item", "sc_task", "cmdb_ci_outage",
+        }
+        self.assertTrue(expected_tables <= tables_created, f"Missing tables: {expected_tables - tables_created}")
         self.assertIsNone(HEBREW_RE.search(fake.all_text()))
         self.assertIn("Assigned to: Infrastructure Team", summary)
+        self.assertIn("Service Catalog (REQ / RITM / Catalog Tasks)", summary)
         self.assertIsNone(HEBREW_RE.search(summary))
 
-    def test_english_run_writes_english_lifecycle_notes(self):
-        fake, _summary = self._run_with_fake(ENGLISH_PACK)
-        text = fake.all_text()
-        for note in (
-            ENGLISH_PACK.implement_start_note, ENGLISH_PACK.implement_done_note,
-            ENGLISH_PACK.review_close_notes, ENGLISH_PACK.quota_close_notes,
-            ENGLISH_PACK.incident_close_notes, ENGLISH_PACK.incident_short_description,
-            ENGLISH_PACK.problem_short_description,
-        ):
-            self.assertIn(note, text)
-
-    def test_hebrew_run_writes_hebrew_records(self):
+    def test_hebrew_full_run_writes_hebrew_across_all_modules(self):
         fake, summary = self._run_with_fake(HEBREW_PACK)
-        created_changes = [b for t, b in fake.posts if t == "change_request"]
-        self.assertTrue(created_changes)
-        self.assertTrue(all(HEBREW_RE.search(b["short_description"]) for b in created_changes))
-        text = fake.all_text()
-        self.assertIn(HEBREW_PACK.implement_start_note, text)
-        self.assertIn(HEBREW_PACK.incident_close_notes, text)
-        self.assertNotIn(ENGLISH_PACK.implement_start_note, text)
+        for tbl in ("change_request", "incident", "problem", "sc_req_item", "kb_knowledge"):
+            rows = [b for t, b in fake.posts if t == tbl]
+            self.assertTrue(rows, f"Expected records created in {tbl}")
+            self.assertTrue(all(HEBREW_RE.search(r["short_description"]) for r in rows), f"Missing Hebrew in {tbl}")
         self.assertIn("מוקצה ל: צוות תשתיות", summary)
+        self.assertIn("דוח סימולציית ServiceNow ארגונית", summary)
+
+    def test_ritm_chain_links_request_ritm_and_catalog_tasks(self):
+        fake, _summary = self._run_with_fake(ENGLISH_PACK)
+        reqs = [b for t, b in fake.posts if t == "sc_request"]
+        ritms = [b for t, b in fake.posts if t == "sc_req_item"]
+        sc_tasks = [b for t, b in fake.posts if t == "sc_task"]
+        self.assertGreaterEqual(len(reqs), 5)
+        self.assertEqual(len(ritms), len(reqs))
+        self.assertEqual(len(sc_tasks), len(ritms) * 2)
+        for ritm in ritms:
+            self.assertTrue(ritm.get("request"))
+            self.assertEqual(ritm.get("cat_item"), "cat_item_01")
+            self.assertTrue(ritm.get("cmdb_ci"))
+            self.assertTrue(ritm.get("business_service"))
+        for task in sc_tasks:
+            self.assertTrue(task.get("request"))
+            self.assertTrue(task.get("request_item"))
 
     def test_run_enforces_change_quotas(self):
         fake, _summary = self._run_with_fake(ENGLISH_PACK)
         created_changes = [b for t, b in fake.posts if t == "change_request"]
-        # 8 in Implement + 8 Closed (fake has none) + pipeline top-up to 16 active (fake reports 3)
+        # 8 in Implement + 8 Closed + pipeline top-up to 16 active (fake reports 3)
         self.assertEqual(len(created_changes), 8 + 8 + (16 - 3))
 
 

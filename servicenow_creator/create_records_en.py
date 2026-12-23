@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from servicenow_core import LanguagePack, run  # noqa: E402
+import catalog_en  # noqa: E402
 
 # Catalog of realistic IT Change Requests in English
 ENGLISH_CHANGE_TEMPLATES = [
@@ -342,6 +343,28 @@ ENGLISH_PACK = LanguagePack(
     summary_from_label="From",
     summary_to_label="To",
     summary_assigned_label="Assigned to",
+    companies=catalog_en.COMPANIES,
+    locations=catalog_en.LOCATIONS,
+    departments=catalog_en.DEPARTMENTS,
+    groups=catalog_en.GROUPS,
+    users=catalog_en.USERS,
+    business_services=catalog_en.BUSINESS_SERVICES,
+    cmdb_cis=catalog_en.CMDB_CIS,
+    change_task_templates=catalog_en.CHANGE_TASK_TEMPLATES,
+    incident_templates=catalog_en.INCIDENT_TEMPLATES,
+    problem_templates=catalog_en.PROBLEM_TEMPLATES,
+    ritm_templates=catalog_en.RITM_TEMPLATES,
+    kb_articles=catalog_en.KB_ARTICLES,
+    outage_texts=catalog_en.OUTAGE_TEXTS,
+    approval_comment="Approved automatically by the Change Advisory Board (CAB) for the maintenance window.",
+    cab_recommendation="Recommended for CAB approval within the scheduled maintenance window.",
+    incident_progress_note="Assigned engineer started triage and telemetry log analysis.",
+    incident_hold_note="Awaiting caller or vendor confirmation prior to final resolution.",
+    problem_progress_note="Root Cause Analysis (RCA) is progressing according to plan.",
+    problem_close_notes="Permanent fix verified in Production; problem record closed.",
+    ritm_progress_note="Fulfillment team is actively provisioning the requested item (RITM).",
+    ritm_close_notes="All Catalog Tasks completed and verified with the requester.",
+    summary_title="ServiceNow Enterprise Simulation Report",
 )
 
 

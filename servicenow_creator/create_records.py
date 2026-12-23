@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from servicenow_core import LanguagePack, run  # noqa: E402
+import catalog_he  # noqa: E402
 
 
 # Catalog of realistic IT Change Requests in Hebrew with English IT terms
@@ -343,6 +344,28 @@ HEBREW_PACK = LanguagePack(
     summary_from_label="מתאריך",
     summary_to_label="עד",
     summary_assigned_label="מוקצה ל",
+    companies=catalog_he.COMPANIES,
+    locations=catalog_he.LOCATIONS,
+    departments=catalog_he.DEPARTMENTS,
+    groups=catalog_he.GROUPS,
+    users=catalog_he.USERS,
+    business_services=catalog_he.BUSINESS_SERVICES,
+    cmdb_cis=catalog_he.CMDB_CIS,
+    change_task_templates=catalog_he.CHANGE_TASK_TEMPLATES,
+    incident_templates=catalog_he.INCIDENT_TEMPLATES,
+    problem_templates=catalog_he.PROBLEM_TEMPLATES,
+    ritm_templates=catalog_he.RITM_TEMPLATES,
+    kb_articles=catalog_he.KB_ARTICLES,
+    outage_texts=catalog_he.OUTAGE_TEXTS,
+    approval_comment="אושר אוטומטית על ידי ועדת השינויים (CAB) במסגרת חלון התחזוקה.",
+    cab_recommendation="מומלץ לאישור CAB לביצוע מבוקר בחלון התחזוקה המאושר.",
+    incident_progress_note="מהנדס הכוננות החל באבחון התקלה ובדיקת לוגי המערכת.",
+    incident_hold_note="ממתין לאימות חיצוני או תגובת משתמש לפני סגירה סופית.",
+    problem_progress_note="חקירת גורם השורש (RCA) מתקדמת לפי תוכנית העבודה.",
+    problem_close_notes="התיקון הקבוע הוטמע ואומת בהצלחה ב-Production; הבעיה נסגרה.",
+    ritm_progress_note="צוות התפעול מבצע הקצאה והקמה עבור פריט הבקשה (RITM).",
+    ritm_close_notes="כל משימות המימוש (Catalog Tasks) הושלמו ואומתו מול המבקש.",
+    summary_title="דוח סימולציית ServiceNow ארגונית",
 )
 
 
