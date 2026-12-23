@@ -134,6 +134,22 @@ If you prefer to run the bot locally or develop new features:
    pytest servicenow_creator/tests
    ```
 
+## 🛑 Removing a Shut-Down Instance (Stop All Workflows)
+
+If your ServiceNow instance has been shut down or reclaimed and you want to keep this repository alive without continuing to run workflows for no reason:
+
+1. **Disable both workflows in GitHub Actions:**
+   - Go to the **Actions** tab in your repository.
+   - Click **ServiceNow Creator (Hebrew)** on the left sidebar ➔ click the **`...`** menu (top right) ➔ click **Disable workflow**.
+   - Click **ServiceNow Creator (English)** on the left sidebar ➔ click the **`...`** menu (top right) ➔ click **Disable workflow**.
+   - If any workflow run is currently queued or in progress, open it and click **Cancel workflow**.
+2. **Delete the old instance secrets:**
+   - Go to **Settings** > **Secrets and variables** > **Actions**.
+   - Delete `SN_INSTANCE`, `SN_USERNAME`, and `SN_PASSWORD` so the repository no longer stores credentials for the decommissioned instance.
+3. **Disable the cron schedules in code (recommended):**
+   - In both [.github/workflows/servicenow_creator.yml](.github/workflows/servicenow_creator.yml) and [.github/workflows/servicenow_creator_en.yml](.github/workflows/servicenow_creator_en.yml), comment out or remove the `schedule:` block under `on:` (leaving `workflow_dispatch:` if you want to keep manual one-off runs available). This prevents automatic runs even if a workflow is accidentally re-enabled later.
+   - *(Note: The `schedule:` blocks in both workflow files are currently commented out.)*
+
 ## 🤝 Contributing
 Feel free to open issues or submit pull requests if you want to add new record types, lifecycle rules, or enhance the simulation logic!
 
